@@ -1,0 +1,62 @@
+name: FineWine macOS arm64 Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v5.16.1-finewine.1)'
+        required: true
+        type: string
+  push:
+    tags:
+      - '*-finewine*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-maafw:
+    runs-on: macos-15
+    steps:
+      - name: Checkout MaaFramework
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: MaaFramework
+
+      - name: Checkout finewine_bridge from Endfield_FineWine
+        uses: actions/checkout@v4
+        with:
+          repository: DanielZhangyc/Endfield_FineWine
+          ref: feat/winemac-automation-bridge
+          sparse-checkout: bridge/finewine_bridge
+          path: Endfield_FineWine
+
+      - name: Build libfinewine_bridge.dylib
+        run: |
+          cmake -S Endfield_FineWine/bridge/finewine_bridge -B Endfield_FineWine/bridge/finewine_bridge/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build Endfield_FineWine/bridge/finewine_bridge/build --target finewine_bridge
+
+      - name: Build MaaFramework (macOS arm64 + FineWine)
+        working-directory: MaaFramework
+        run: |
+          python3 tools/maadeps-download.py arm64-osx
+          cmake -B build-arm64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DFINEWINE_BRIDGE_DIR="$GITHUB_WORKSPACE/Endfield_FineWine/bridge/finewine_bridge" \
+            -DWITH_MACOS_CONTROLLER=ON
+          cmake --build build-arm64 -j
+          cmake --install build-arm64 --prefix install-arm64
+
+      - name: Package & Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          ASSET="MAA-macos-aarch64-${TAG}.zip"
+          (cd MaaFramework/install-arm64 && zip -r "$GITHUB_WORKSPACE/$ASSET" bin include)
+          gh release create "$TAG" "$ASSET" \
+            --title "MaaFramework ${TAG} (macOS arm64 FineWine)" \
+            --notes "macOS Apple Silicon MaaFramework runtime with FineWine-backed libMaaMacOSControlUnit.dylib and libfinewine_bridge.dylib." \
+            || gh release upload "$TAG" "$ASSET" --clobber

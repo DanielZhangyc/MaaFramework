@@ -1,0 +1,72 @@
+name: FineWine Sync Upstream
+
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'Optional upstream tag or branch (defaults to latest v* release tag)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Only check rebase without pushing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout finewine branch
+        uses: actions/checkout@v4
+        with:
+          ref: finewine
+          fetch-depth: 0
+
+      - name: Fetch upstream and rebase finewine
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/MaaXYZ/MaaFramework.git
+          git fetch upstream main --tags
+
+          if [ "${{ inputs.dry_run }}" != "true" ]; then
+            git push origin refs/remotes/upstream/main:refs/heads/main
+          fi
+
+          TARGET="${{ inputs.target_ref }}"
+          if [ -z "$TARGET" ]; then
+            TARGET="$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v '-' | head -n 1)"
+          fi
+          echo "Syncing finewine onto ${TARGET}"
+
+          if git merge-base --is-ancestor "$TARGET" HEAD; then
+            echo "finewine already includes ${TARGET}."
+            exit 0
+          fi
+
+          if git rebase "$TARGET"; then
+            echo "Rebase onto ${TARGET} succeeded cleanly."
+            if [ "${{ inputs.dry_run }}" != "true" ]; then
+              git push --force-with-lease origin HEAD:finewine
+            fi
+          else
+            CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
+            git rebase --abort || true
+            BODY=$(printf "Automated rebase of \`finewine\` onto \`%s\` hit conflicts.\n\nConflicted files:\n\`\`\`\n%s\n\`\`\`" "$TARGET" "$CONFLICTS")
+            EXISTING="$(gh issue list --state open --search 'in:title "[FineWine Sync] Upstream rebase conflict"' --json number --jq '.[0].number // empty')"
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" --body "$BODY"
+            else
+              gh issue create --title "[FineWine Sync] Upstream rebase conflict (${TARGET})" --body "$BODY"
+            fi
+            exit 1
+          fi

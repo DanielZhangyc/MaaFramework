@@ -3,6 +3,7 @@
 #include "MaaFramework/MaaMsg.h"
 #include "MaaUtils/Logger.h"
 
+#include "FineWine/FineWineBridgeUnit.h"
 #include "Input/GlobalEventInput.h"
 #include "Input/PostToPidInput.h"
 #include "MacOS/MacOSAppLifecycle.h"
@@ -17,9 +18,47 @@ MacOSControlUnitMgr::MacOSControlUnitMgr(uint32_t window_id, MaaMacOSScreencapMe
 {
 }
 
+MacOSControlUnitMgr::~MacOSControlUnitMgr()
+{
+    if (finewine_session_) {
+        finewine_session_->disconnect();
+    }
+}
+
 bool MacOSControlUnitMgr::connect()
 {
     connected_ = false;
+    screencap_.reset();
+    input_.reset();
+    if (finewine_session_) {
+        finewine_session_->disconnect();
+        finewine_session_.reset();
+    }
+
+    auto fw_session = std::make_shared<FineWineSession>();
+    bool matched_finewine = false;
+    if (fw_session->try_connect(window_id_, screencap_method_, input_method_, matched_finewine)) {
+        finewine_session_ = std::move(fw_session);
+        if (screencap_method_ != MaaMacOSScreencapMethod_None) {
+            screencap_ = std::make_shared<FineWineScreencap>(finewine_session_);
+        }
+        else {
+            LogWarn << "No screencap method specified for FineWine session, screencap will not work";
+        }
+        if (input_method_ != MaaMacOSInputMethod_None) {
+            input_ = std::make_shared<FineWineInput>(finewine_session_);
+        }
+        else {
+            LogWarn << "No input method specified for FineWine session, input will not work";
+        }
+        connected_ = true;
+        return true;
+    }
+
+    if (matched_finewine) {
+        LogError << "Matched FineWine window but failed to attach via libfinewine_bridge";
+        return false;
+    }
 
     switch (screencap_method_) {
     case MaaMacOSScreencapMethod_ScreenCaptureKit:
@@ -61,11 +100,18 @@ bool MacOSControlUnitMgr::connect()
 
 bool MacOSControlUnitMgr::connected() const
 {
+    if (finewine_session_) {
+        return connected_ && finewine_session_->connected();
+    }
     return connected_;
 }
 
 bool MacOSControlUnitMgr::request_uuid(std::string& uuid)
 {
+    if (finewine_session_ && finewine_session_->connected()) {
+        uuid = finewine_session_->uuid();
+        return !uuid.empty();
+    }
     uuid = std::to_string(window_id_);
     return true;
 }
@@ -159,9 +205,18 @@ bool MacOSControlUnitMgr::touch_up(int contact)
 
 bool MacOSControlUnitMgr::relative_move(int dx, int dy)
 {
-    (void)dx;
-    (void)dy;
-    LogWarn << "relative_move not supported on macOS controller";
+    if (!input_) {
+        LogError << "input_ is nullptr";
+        return false;
+    }
+
+    if (input_->relative_move(dx, dy)) {
+        return true;
+    }
+
+    if (!finewine_session_) {
+        LogWarn << "relative_move not supported on native macOS controller";
+    }
     return false;
 }
 
@@ -227,6 +282,11 @@ json::object MacOSControlUnitMgr::get_info() const
     info["window_id"] = window_id_;
     info["screencap_method"] = static_cast<int64_t>(screencap_method_);
     info["input_method"] = static_cast<int64_t>(input_method_);
+    if (finewine_session_) {
+        for (auto& [k, v] : finewine_session_->info_json()) {
+            info[k] = std::move(v);
+        }
+    }
     return info;
 }
 
