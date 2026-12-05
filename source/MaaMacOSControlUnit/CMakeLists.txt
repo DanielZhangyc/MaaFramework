@@ -9,6 +9,26 @@ add_control_unit(MaaMacOSControlUnit ${maa_macos_control_unit_src} ${maa_macos_c
 
 target_include_directories(MaaMacOSControlUnit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../ControlUnitCommon)
 
+# FineWine pure-C bridge library
+set(FINEWINE_BRIDGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../finewine_bridge" CACHE PATH "Path to finewine_bridge root")
+find_path(FINEWINE_BRIDGE_INCLUDE_DIR
+    NAMES finewine_bridge.h
+    PATHS "${FINEWINE_BRIDGE_DIR}/include"
+    NO_DEFAULT_PATH
+    REQUIRED)
+find_file(FINEWINE_BRIDGE_LIBRARY
+    NAMES libfinewine_bridge.dylib
+    PATHS "${FINEWINE_BRIDGE_DIR}/build" "${FINEWINE_BRIDGE_DIR}/lib"
+    NO_DEFAULT_PATH
+    REQUIRED)
+
+add_library(finewine_bridge SHARED IMPORTED)
+set_target_properties(finewine_bridge PROPERTIES
+    IMPORTED_LOCATION "${FINEWINE_BRIDGE_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${FINEWINE_BRIDGE_INCLUDE_DIR}")
+
+target_link_libraries(MaaMacOSControlUnit PRIVATE finewine_bridge)
+
 # macOS frameworks
 find_library(APPLICATION_SERVICES ApplicationServices REQUIRED)
 find_library(CORE_FOUNDATION CoreFoundation REQUIRED)
@@ -28,6 +48,17 @@ target_link_libraries(MaaMacOSControlUnit PRIVATE
     ${CORE_VIDEO}
     ${APP_KIT}
     ${CARBON}
+)
+
+add_custom_command(TARGET MaaMacOSControlUnit POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${FINEWINE_BRIDGE_LIBRARY}"
+        "$<TARGET_FILE_DIR:MaaMacOSControlUnit>/libfinewine_bridge.dylib"
+    COMMENT "Copying libfinewine_bridge.dylib alongside libMaaMacOSControlUnit.dylib")
+
+install(
+    PROGRAMS "${FINEWINE_BRIDGE_LIBRARY}"
+    DESTINATION bin
 )
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${maa_macos_control_unit_src})

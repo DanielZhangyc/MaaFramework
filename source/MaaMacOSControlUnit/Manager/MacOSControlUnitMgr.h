@@ -10,11 +10,13 @@
 
 MAA_CTRL_UNIT_NS_BEGIN
 
+class FineWineSession;
+
 class MacOSControlUnitMgr : public MacOSControlUnitAPI
 {
 public:
     MacOSControlUnitMgr(uint32_t window_id, MaaMacOSScreencapMethod screencap_method, MaaMacOSInputMethod input_method);
-    virtual ~MacOSControlUnitMgr() override = default;
+    virtual ~MacOSControlUnitMgr() override;
 
 public: // from ControlUnitAPI
     virtual bool connect() override;
@@ -53,6 +55,7 @@ private:
     MaaMacOSInputMethod input_method_ = MaaMacOSInputMethod_None;
 
     bool connected_ = false;
+    std::shared_ptr<FineWineSession> finewine_session_ = nullptr;
     std::shared_ptr<InputBase> input_ = nullptr;
     std::shared_ptr<ScreencapBase> screencap_ = nullptr;
 };
