@@ -42,6 +42,12 @@ public:
     virtual bool key_up(int key) = 0;
 
     virtual bool scroll(int dx, int dy) = 0;
+    virtual bool relative_move(int dx, int dy)
+    {
+        (void)dx;
+        (void)dy;
+        return false;
+    }
 };
 
 MAA_CTRL_UNIT_NS_END
